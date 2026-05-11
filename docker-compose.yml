@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: secure-ordering-postgres
+    environment:
+      POSTGRES_DB: secure_ordering_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d secure_ordering_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/SecureOrdering.Api/Dockerfile
+    container_name: secure-ordering-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=secure_ordering_db;Username=postgres;Password=postgres
+      Jwt__Key: super-secure-production-key-change-this-immediately
+      Jwt__Issuer: SecureOrdering.Api
+      Jwt__Audience: SecureOrdering.Client
+      Jwt__ExpiryMinutes: 180
+      Jwt__RefreshTokenExpiryDays: 14
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: secure-ordering-web
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  postgres-data:
