@@ -19,6 +19,10 @@ public class AuthController(
 {
     private const string RefreshTokenCookieName = "secure_ordering_refresh_token";
 
+    private BadRequestObjectResult BadRequestMessage(string message) => BadRequest(new { message });
+    private UnauthorizedObjectResult UnauthorizedMessage(string message) => Unauthorized(new { message });
+    private NotFoundObjectResult NotFoundMessage(string message) => NotFound(new { message });
+
     // Stores the refresh token in a secure cookie so the frontend can ask for a new JWT later.
     private void SetRefreshTokenCookie(string refreshToken, DateTime expiresAtUtc)
     {
@@ -103,10 +107,17 @@ public class AuthController(
 
         if (exists)
         {
-            throw new InvalidOperationException("An account with this email already exists.");
+            return BadRequestMessage("An account with this email already exists.");
         }
 
-        PasswordPolicy.EnsureValid(request.Password);
+        try
+        {
+            PasswordPolicy.EnsureValid(request.Password);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequestMessage(ex.Message);
+        }
 
         var user = new AppUser
         {
@@ -115,10 +126,30 @@ public class AuthController(
             PasswordHash = passwordService.HashPassword(request.Password)
         };
 
-        dbContext.Users.Add(user);
-        await dbContext.SaveChangesAsync();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync();
 
-        return Ok(await CreateSessionAsync(user));
+        try
+        {
+            dbContext.Users.Add(user);
+            await dbContext.SaveChangesAsync();
+
+            var response = await CreateSessionAsync(user);
+            await transaction.CommitAsync();
+
+            return Ok(response);
+        }
+        catch (DbUpdateException ex)
+        {
+            await transaction.RollbackAsync();
+
+            var detailedMessage = ex.InnerException?.Message ?? ex.Message;
+            if (environment.IsDevelopment() && !string.IsNullOrWhiteSpace(detailedMessage))
+            {
+                return BadRequestMessage(detailedMessage);
+            }
+
+            return BadRequestMessage("Unable to create account. Please try a different email address.");
+        }
     }
 
     [HttpPost("login")]
@@ -130,12 +161,15 @@ public class AuthController(
         }
 
         var normalizedEmail = NormalizeEmail(request.Email);
-        var user = await FindUserByEmailAsync(normalizedEmail)
-                   ?? throw new UnauthorizedAccessException("Invalid email or password.");
+        var user = await FindUserByEmailAsync(normalizedEmail);
+        if (user is null)
+        {
+            return UnauthorizedMessage("Invalid email or password.");
+        }
 
         if (!passwordService.VerifyPassword(request.Password, user.PasswordHash))
         {
-            throw new UnauthorizedAccessException("Invalid email or password.");
+            return UnauthorizedMessage("Invalid email or password.");
         }
 
         user.LastLoginAtUtc = DateTime.UtcNow;
@@ -158,7 +192,7 @@ public class AuthController(
 
         if (user is null)
         {
-            throw new KeyNotFoundException("No account was found for that email address.");
+            return NotFoundMessage("No account was found for that email address.");
         }
 
         return Ok(new ForgotPasswordResponse
@@ -176,11 +210,21 @@ public class AuthController(
             return ValidationProblem(ModelState);
         }
 
-        PasswordPolicy.EnsureValid(request.NewPassword);
+        try
+        {
+            PasswordPolicy.EnsureValid(request.NewPassword);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequestMessage(ex.Message);
+        }
 
         var normalizedEmail = NormalizeEmail(request.Email);
-        var user = await FindUserByEmailAsync(normalizedEmail)
-                   ?? throw new KeyNotFoundException("No account was found for that email address.");
+        var user = await FindUserByEmailAsync(normalizedEmail);
+        if (user is null)
+        {
+            return NotFoundMessage("No account was found for that email address.");
+        }
 
         user.PasswordHash = passwordService.HashPassword(request.NewPassword);
         user.UpdatedAtUtc = DateTime.UtcNow;
@@ -203,7 +247,7 @@ public class AuthController(
         var token = Request.Cookies[RefreshTokenCookieName];
         if (string.IsNullOrWhiteSpace(token))
         {
-            throw new UnauthorizedAccessException("Refresh token cookie is missing.");
+            return UnauthorizedMessage("Refresh token cookie is missing.");
         }
 
         // For this demo project we keep refresh simple: one stored token, one expiry check.
@@ -211,15 +255,19 @@ public class AuthController(
             .Include(item => item.User)
             .Where(item => item.Token == token)
             .OrderByDescending(item => item.CreatedAtUtc)
-            .FirstOrDefaultAsync()
-            ?? throw new UnauthorizedAccessException("Invalid refresh token.");
+            .FirstOrDefaultAsync();
+
+        if (refreshToken is null)
+        {
+            return UnauthorizedMessage("Invalid refresh token.");
+        }
 
         if (refreshToken.ExpiresAtUtc <= DateTime.UtcNow)
         {
             dbContext.RefreshTokens.Remove(refreshToken);
             await dbContext.SaveChangesAsync();
             ClearRefreshTokenCookie();
-            throw new UnauthorizedAccessException("Refresh token has expired.");
+            return UnauthorizedMessage("Refresh token has expired.");
         }
 
         return Ok(tokenService.CreateAuthResponse(refreshToken.User));
