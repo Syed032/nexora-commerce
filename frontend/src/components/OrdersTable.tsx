@@ -1,26 +1,11 @@
 import { ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Order } from "../api/types";
-import { formatOrderStatusLabel } from "../utils/orders";
+import { getStatusToneClasses } from "../utils/orders";
 
 type OrdersTableProps = {
   orders: Order[];
 };
-
-function getStatusClasses(status: string) {
-  switch (status) {
-    case "Delivered":
-      return "bg-emerald-50 text-emerald-700";
-    case "Cancelled":
-    case "Refunded":
-      return "bg-rose-50 text-rose-700";
-    case "Shipped":
-    case "OutForDelivery":
-      return "bg-sky-50 text-sky-700";
-    default:
-      return "bg-amber-50 text-amber-700";
-  }
-}
 
 export default function OrdersTable({ orders }: OrdersTableProps) {
   return (
@@ -61,8 +46,8 @@ export default function OrdersTable({ orders }: OrdersTableProps) {
                   </td>
                   <td className="px-4 py-3.5 text-xs sm:px-5">{new Date(order.placedAtUtc).toLocaleDateString()}</td>
                   <td className="px-4 py-3.5 sm:px-5">
-                    <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${getStatusClasses(order.status)}`}>
-                      {formatOrderStatusLabel(order.status)}
+                    <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${getStatusToneClasses(order.customerStatusTone)}`}>
+                      {order.customerStatus}
                     </span>
                   </td>
                   <td className="px-4 py-3.5 font-semibold text-slate-900 sm:px-5">Rs. {order.totalAmount.toFixed(0)}</td>

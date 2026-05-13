@@ -1,0 +1,36 @@
+const INITIAL_VISIBLE_PRODUCTS = 12;
+const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
+
+visibleCount = 12
+
+
+const visibleProducts = useMemo(
+  () => filteredProducts.slice(0, visibleCount),
+  [filteredProducts, visibleCount]
+);
+
+
+filteredProducts.slice(0, 12)
+
+
+onClick={() => setVisibleCount((current) => current + LOAD_MORE_STEP)}
+
+
+const LOAD_MORE_STEP = 12;
+
+
+setVisibleCount((current) => current + 12)
+
+
+setVisibleCount(24)
+
+
+const visibleProducts = useMemo(
+  () => filteredProducts.slice(0, visibleCount),
+  [filteredProducts, visibleCount]
+);
+
+
+filteredProducts.slice(0, 24)
+
+

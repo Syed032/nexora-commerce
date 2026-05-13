@@ -1,0 +1,94 @@
+const headerCategories = ["All", "Men", "Women", "Shoes", "Electronics", "Kitchen", "Beauty", "Watches", "Bags", "Sports"];
+
+export default function CustomerDashboard() {
+  const [activeCategory, setActiveCategory] = useState("All");
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-4">
+      <div className="mx-auto grid max-w-[1500px] gap-3 md:grid-cols-[220px_minmax(0,1fr)]">
+        <main className="grid min-w-0 gap-3">
+          <Header
+            activeCategory={activeCategory}
+            categories={headerCategories}
+            onCategoryChange={setActiveCategory}
+            onMenuClick={() => setIsSidebarOpen(true)}
+            onSearchChange={setSearch}
+            search={search}
+            userName={user?.fullName ?? "Customer"}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+
+
+
+
+
+
+type HeaderProps = {
+  activeCategory?: string;
+  categories?: string[];
+  onCategoryChange?: (value: string) => void;
+  onMenuClick: () => void;
+  onSearchChange: (value: string) => void;
+  search: string;
+  userName: string;
+};
+
+export default function Header({
+  activeCategory,
+  categories = [],
+  onCategoryChange,
+  onMenuClick,
+  onSearchChange,
+  search,
+  userName
+}: HeaderProps) {
+  return (
+    <header className="sticky top-3 z-20 grid gap-3 rounded-[24px] border border-slate-200 bg-white/95 px-3 py-3 shadow-[0_14px_30px_rgba(15,23,42,0.05)] backdrop-blur sm:px-4">
+      {categories.length > 0 ? (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {categories.map((category) => (
+            <button
+              className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                activeCategory === category
+                  ? "bg-orange-500 text-white shadow-[0_10px_20px_rgba(249,115,22,0.18)]"
+                  : "border border-slate-200 bg-white text-slate-600 hover:border-orange-200 hover:bg-orange-50 hover:text-orange-700"
+              }`}
+              key={category}
+              onClick={() => onCategoryChange?.(category)}
+              type="button"
+            >
+              {category}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
+
+
+
+
+
+
+const filteredProducts = useMemo(() => {
+  const normalizedSearch = search.trim().toLowerCase();
+
+  return data.products.filter((product) => {
+    const categoryMatch = matchesDashboardCategory(product, activeCategory);
+
+    const searchMatch =
+      !normalizedSearch ||
+      `${product.name} ${product.brand} ${product.category} ${product.description}`
+        .toLowerCase()
+        .includes(normalizedSearch);
+
+    return categoryMatch && searchMatch;
+  });
+}, [activeCategory, data.products, search]);

@@ -109,6 +109,14 @@ export type Order = {
   customerEmail: string;
   orderNumber: string;
   status: string;
+  internalStatus: string;
+  customerStatus: string;
+  internalStatusTone: string;
+  customerStatusTone: string;
+  customerCurrentStepIndex: number;
+  showCustomerTracker: boolean;
+  customerFlow: string[];
+  allowedNextInternalStatuses: string[];
   originalAmount: number;
   totalAmount: number;
   shippingAddress: string;

@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { Order } from "../api/types";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastContext";
-import { formatOrderStatusLabel, getAdminOrderStatusOptions } from "../utils/orders";
+import { formatOrderStatusLabel, getStatusToneClasses } from "../utils/orders";
 
 type PendingStatusChange = {
   order: Order;
@@ -44,7 +44,8 @@ export default function AdminOrdersPage() {
       order.orderNumber.toLowerCase().includes(value) ||
       order.customerName.toLowerCase().includes(value) ||
       order.customerEmail.toLowerCase().includes(value) ||
-      order.status.toLowerCase().includes(value)
+      order.internalStatus.toLowerCase().includes(value) ||
+      order.customerStatus.toLowerCase().includes(value)
     );
   });
 
@@ -181,8 +182,8 @@ export default function AdminOrdersPage() {
                     <strong>{order.customerName}</strong>
                     <small>{order.customerEmail}</small>
                   </div>
-                  <span className={`admin-status-badge admin-order-status ${statusToneClass(order.status)}`}>
-                    {formatOrderStatusLabel(order.status)}
+                  <span className={`admin-status-badge admin-order-status ${getStatusToneClasses(order.internalStatusTone)}`}>
+                    {formatOrderStatusLabel(order.internalStatus)}
                   </span>
                   <strong>Rs. {order.totalAmount.toFixed(0)}</strong>
                   <span className="admin-address-text admin-order-address">{order.shippingAddress}</span>
@@ -194,9 +195,9 @@ export default function AdminOrdersPage() {
                         status: event.target.value
                       })
                     }
-                    value={pendingStatusChange?.order.id === order.id ? pendingStatusChange.status : order.status}
+                    value={pendingStatusChange?.order.id === order.id ? pendingStatusChange.status : order.internalStatus}
                   >
-                    {getAdminOrderStatusOptions().map((status) => (
+                    {[order.internalStatus, ...order.allowedNextInternalStatuses].map((status) => (
                       <option key={status} value={status}>
                         {formatOrderStatusLabel(status)}
                       </option>
@@ -234,20 +235,4 @@ export default function AdminOrdersPage() {
       />
     </section>
   );
-}
-
-function statusToneClass(status: string) {
-  switch (status) {
-    case "Delivered":
-      return "status-success";
-    case "Cancelled":
-    case "Refunded":
-      return "status-danger";
-    case "Packed":
-    case "Processing":
-    case "Shipped":
-      return "status-info";
-    default:
-      return "status-warning";
-  }
 }

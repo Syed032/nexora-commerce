@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { DashboardSummary, Order, Product, User } from "../api/types";
 import { useToast } from "../components/ToastContext";
 import StatCard from "../components/ui/StatCard";
-import { formatOrderStatusLabel } from "../utils/orders";
+import { formatOrderStatusLabel, getStatusToneClasses } from "../utils/orders";
 
 type DashboardData = {
   orders: Order[];
@@ -13,18 +13,6 @@ type DashboardData = {
   summary: DashboardSummary | null;
   users: User[];
 };
-
-function getStatusClasses(status: string) {
-  switch (status) {
-    case "Delivered":
-      return "bg-emerald-50 text-emerald-700";
-    case "Cancelled":
-    case "Refunded":
-      return "bg-rose-50 text-rose-700";
-    default:
-      return "bg-amber-50 text-amber-700";
-  }
-}
 
 export default function AdminDashboardPage() {
   const [data, setData] = useState<DashboardData>({
@@ -77,7 +65,7 @@ export default function AdminDashboardPage() {
   const statusSummary = useMemo(() => {
     const counts = new Map<string, number>();
     data.orders.forEach((order) => {
-      counts.set(order.status, (counts.get(order.status) ?? 0) + 1);
+      counts.set(order.internalStatus, (counts.get(order.internalStatus) ?? 0) + 1);
     });
 
     const items = Array.from(counts.entries()).map(([status, count]) => ({
@@ -168,7 +156,7 @@ export default function AdminDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {recentOrders.length > 0 ? (
-                  recentOrders.map((order) => (
+      recentOrders.map((order) => (
                     <tr className="align-middle text-[13px] text-slate-600" key={order.id}>
                       <td className="px-5 py-3.5 font-semibold text-slate-900">
                         <span className="block truncate whitespace-nowrap text-[12px] tracking-[-0.02em]">
@@ -186,9 +174,9 @@ export default function AdminDashboardPage() {
                       </td>
                       <td className="px-5 py-3.5">
                         <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusClasses(order.status)}`}
+                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusToneClasses(order.internalStatusTone)}`}
                         >
-                          {formatOrderStatusLabel(order.status)}
+                          {formatOrderStatusLabel(order.internalStatus)}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5 text-[11px] text-slate-500">

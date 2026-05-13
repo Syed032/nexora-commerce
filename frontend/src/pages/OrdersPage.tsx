@@ -8,51 +8,7 @@ import Sidebar from "../components/Sidebar";
 import { useToast } from "../components/ToastContext";
 import { useAuth } from "../features/auth/AuthContext";
 import { useCart } from "../features/cart/CartContext";
-import { formatOrderStatusLabel } from "../utils/orders";
-
-const orderFilters = ["All", "Processing", "Shipped", "Delivered", "Cancelled"] as const;
-
-function mapOrderToFilter(status: string) {
-  if (status === "Cancelled") {
-    return "Cancelled";
-  }
-
-  if (status === "Delivered") {
-    return "Delivered";
-  }
-
-  if (status === "Shipped") {
-    return "Shipped";
-  }
-
-  return "Processing";
-}
-
-function getStatusClasses(status: string) {
-  const normalized = mapOrderToFilter(status);
-
-  switch (normalized) {
-    case "Delivered":
-      return "bg-emerald-50 text-emerald-700";
-    case "Cancelled":
-      return "bg-rose-50 text-rose-700";
-    case "Shipped":
-      return "bg-sky-50 text-sky-700";
-    default:
-      return "bg-amber-50 text-amber-700";
-  }
-}
-
-function getProgressIndex(status: string) {
-  switch (status) {
-    case "Shipped":
-      return 2;
-    case "Delivered":
-      return 3;
-    default:
-      return 0;
-  }
-}
+import { getStatusToneClasses } from "../utils/orders";
 
 export default function OrdersPage() {
   const { user, logout } = useAuth();
@@ -64,7 +20,7 @@ export default function OrdersPage() {
   const activeView = searchParams.get("view") ?? "details";
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState<(typeof orderFilters)[number]>("All");
+  const [filter, setFilter] = useState("All");
   const [isLoading, setIsLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -80,11 +36,16 @@ export default function OrdersPage() {
       .finally(() => setIsLoading(false));
   }, []);
 
+  const orderFilters = useMemo(
+    () => ["All", ...Array.from(new Set(orders.map((order) => order.customerStatus)))],
+    [orders]
+  );
+
   const filteredOrders = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
 
     return orders.filter((order) => {
-      const matchesFilter = filter === "All" || mapOrderToFilter(order.status) === filter;
+      const matchesFilter = filter === "All" || order.customerStatus === filter;
       const searchHaystack = `${order.orderNumber} ${order.items.map((item) => item.productName).join(" ")}`
         .toLowerCase();
       const matchesSearch = !normalizedSearch || searchHaystack.includes(normalizedSearch);
@@ -256,9 +217,7 @@ export default function OrdersPage() {
             <section className="grid gap-3">
               {filteredOrders.map((order) => {
                 const firstItem = order.items[0];
-                const progressIndex = getProgressIndex(order.status);
-                const canCancel = ["Processing", "Shipped"].includes(order.status);
-                const showTracker = ["Shipped", "Delivered"].includes(order.status);
+                const canCancel = order.allowedNextInternalStatuses.includes("Cancelled");
                 const isExpanded = activeOrderId === order.id;
 
                 return (
@@ -272,8 +231,8 @@ export default function OrdersPage() {
                           <div className="grid gap-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <strong className="text-sm font-semibold text-slate-900">{order.orderNumber}</strong>
-                              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${getStatusClasses(order.status)}`}>
-                                {formatOrderStatusLabel(order.status)}
+                              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${getStatusToneClasses(order.customerStatusTone)}`}>
+                                {order.customerStatus}
                               </span>
                             </div>
                             <p className="text-xs text-slate-500">
@@ -313,15 +272,15 @@ export default function OrdersPage() {
                               </p>
                             ) : null}
 
-                            {showTracker ? (
+                            {order.showCustomerTracker ? (
                               <div className="mt-1 grid gap-2">
                                 <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                                   <Truck className="h-3.5 w-3.5 text-orange-500" />
                                   Order Tracking
                                 </div>
-                                <div className="grid grid-cols-4 gap-2">
-                                  {["Ordered", "Processing", "Shipped", "Delivered"].map((step, index) => {
-                                    const isComplete = index <= progressIndex;
+                                <div className={`grid gap-2 ${order.customerFlow.length > 4 ? "sm:grid-cols-3" : "grid-cols-4"}`}>
+                                  {order.customerFlow.map((step, index) => {
+                                    const isComplete = index <= order.customerCurrentStepIndex;
 
                                     return (
                                       <div className="grid gap-2" key={`${order.id}-${step}`}>
@@ -403,7 +362,7 @@ export default function OrdersPage() {
                             <div className="grid gap-3 sm:grid-cols-3">
                               <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
                                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Current status</p>
-                                <p className="mt-1 text-sm font-semibold text-slate-900">{formatOrderStatusLabel(order.status)}</p>
+                                <p className="mt-1 text-sm font-semibold text-slate-900">{order.customerStatus}</p>
                               </div>
                               <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
                                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Estimated delivery</p>
@@ -417,28 +376,34 @@ export default function OrdersPage() {
                               </div>
                             </div>
 
-                            <div className="grid gap-2">
-                              {["Ordered", "Processing", "Shipped", "Delivered"].map((step, index) => {
-                                const isComplete = index <= progressIndex;
-                                const isCurrent = index === progressIndex;
+                            {order.showCustomerTracker ? (
+                              <div className="grid gap-2">
+                                {order.customerFlow.map((step, index) => {
+                                  const isComplete = index <= order.customerCurrentStepIndex;
+                                  const isCurrent = index === order.customerCurrentStepIndex;
 
-                                return (
-                                  <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3" key={`${order.id}-timeline-${step}`}>
-                                    <div className={`h-3 w-3 rounded-full ${isComplete ? "bg-orange-500" : "bg-slate-300"}`} />
-                                    <div className="flex-1">
-                                      <p className={`text-sm font-semibold ${isComplete ? "text-slate-900" : "text-slate-400"}`}>{step}</p>
-                                      <p className="text-xs text-slate-500">
-                                        {isCurrent
-                                          ? `This order is currently ${step.toLowerCase()}.`
-                                          : isComplete
-                                            ? `${step} step completed.`
-                                            : `${step} step pending.`}
-                                      </p>
+                                  return (
+                                    <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3" key={`${order.id}-timeline-${step}`}>
+                                      <div className={`h-3 w-3 rounded-full ${isComplete ? "bg-orange-500" : "bg-slate-300"}`} />
+                                      <div className="flex-1">
+                                        <p className={`text-sm font-semibold ${isComplete ? "text-slate-900" : "text-slate-400"}`}>{step}</p>
+                                        <p className="text-xs text-slate-500">
+                                          {isCurrent
+                                            ? `This order is currently ${step.toLowerCase()}.`
+                                            : isComplete
+                                              ? `${step} step completed.`
+                                              : `${step} step pending.`}
+                                        </p>
+                                      </div>
                                     </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm text-slate-600">
+                                Tracking is unavailable because this order has been cancelled.
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="grid gap-4">

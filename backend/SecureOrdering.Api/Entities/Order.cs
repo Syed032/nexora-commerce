@@ -7,7 +7,7 @@ public class Order
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
-    public OrderStatus Status { get; set; } = OrderStatus.OrderTaken;
+    public OrderStatus Status { get; set; } = OrderStatus.OrderConfirmed;
     public decimal OriginalAmount { get; set; }
     public decimal TotalAmount { get; set; }
     public string ShippingAddress { get; set; } = string.Empty;

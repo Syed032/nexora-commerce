@@ -1,0 +1,382 @@
+Here is the complete current workflow for order status in your project, from Proceed to Checkout to Delivered.
+
+1. Checkout Creates The Order
+Customer starts here:
+
+CartPage.tsx
+
+const handleCheckout = async (event: FormEvent) => {
+  event.preventDefault();
+
+  try {
+    const order = await api.checkout(
+      selectedAddressId ? "" : address,
+      paymentMethod,
+      selectedAddressId || undefined
+    );
+
+    clearLocalCart();
+    navigate("/orders", { replace: true });
+  } catch (err) {
+    ...
+  }
+};
+That calls:
+
+client.ts
+
+checkout: (shippingAddress: string, paymentMethod: string, addressId?: string) =>
+  request<Order>("/orders/checkout", {
+    method: "POST",
+    body: JSON.stringify({
+      shippingAddress,
+      paymentMethod,
+      addressId: addressId || undefined
+    })
+  }),
+Backend receives it here:
+
+OrdersController.cs
+
+[HttpPost("checkout")]
+public async Task<ActionResult<OrderResponse>> Checkout(CheckoutRequest request)
+{
+    var order = new Order
+    {
+        UserId = userId,
+        OrderNumber = $"ORD-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}",
+        ShippingAddress = shippingAddress,
+        PaymentMethod = request.PaymentMethod.Trim(),
+        EstimatedDeliveryUtc = DateTime.UtcNow.AddDays(1),
+        OriginalAmount = cartItems.Sum(item => item.Quantity * item.UnitPrice),
+        Items = cartItems.Select(item => new OrderItem
+        {
+            ProductId = item.ProductId,
+            ProductName = item.Product.Name,
+            ProductImageUrl = item.Product.ImageUrl,
+            Quantity = item.Quantity,
+            UnitPrice = item.UnitPrice
+        }).ToList()
+    };
+
+    order.TotalAmount = order.OriginalAmount;
+
+    dbContext.Orders.Add(order);
+    dbContext.CartItems.RemoveRange(cartItems);
+    await dbContext.SaveChangesAsync();
+
+    return Ok(await BuildOrderResponseAsync(order.Id));
+}
+The important thing is: checkout does not manually set status.
+The default comes from the entity:
+
+Order.cs
+
+public OrderStatus Status { get; set; } = OrderStatus.OrderTaken;
+So after checkout, the order is created with internal status:
+
+OrderTaken
+2. Internal Status Is Converted To Public Status
+Your backend does not directly show all enum values to the UI.
+
+OrderStatus.cs
+
+public enum OrderStatus
+{
+    OrderTaken = 1,
+    Processing = 2,
+    Shipped = 3,
+    OutForDelivery = 4,
+    Delivered = 5,
+    Cancelled = 6,
+    Packed = 7,
+    Refunded = 8
+}
+But API sends simplified statuses using this mapping:
+
+OrdersController.cs
+
+private static string ToPublicStatus(OrderStatus status)
+{
+    return status switch
+    {
+        OrderStatus.OrderTaken => "Processing",
+        OrderStatus.Processing => "Processing",
+        OrderStatus.Packed => "Shipped",
+        OrderStatus.Shipped => "Shipped",
+        OrderStatus.OutForDelivery => "Shipped",
+        OrderStatus.Delivered => "Delivered",
+        OrderStatus.Cancelled => "Cancelled",
+        OrderStatus.Refunded => "Cancelled",
+        _ => "Processing"
+    };
+}
+So customer/admin UI sees:
+
+OrderTaken as Processing
+Shipped / Packed / OutForDelivery as Shipped
+Delivered as Delivered
+Cancelled as Cancelled
+That is why immediately after checkout the customer sees:
+
+Processing
+3. Customer Orders Page Shows The Status
+Customer orders page loads data from backend:
+
+OrdersPage.tsx
+
+useEffect(() => {
+  api.getOrders()
+    .then(setOrders)
+    .catch((err) => setError(err instanceof Error ? err.message : "Unable to load orders."));
+}, []);
+Backend returns orders from DB here:
+
+OrdersController.cs
+
+[HttpGet]
+public async Task<ActionResult<IReadOnlyCollection<OrderResponse>>> GetOrders()
+{
+    IQueryable<Order> query = dbContext.Orders
+        .AsNoTracking()
+        .Include(order => order.User)
+        .Include(order => order.Items);
+
+    if (!User.IsInRole("Admin"))
+    {
+        var userId = User.GetUserId();
+        query = query.Where(order => order.UserId == userId);
+    }
+
+    var orders = await query
+        .OrderByDescending(order => order.PlacedAtUtc)
+        .ToListAsync();
+
+    return Ok(orders.Select(ToResponse).ToList());
+}
+So this is not fake UI status.
+Customer sees what backend reads from the database.
+
+4. Why Tracker Is Hidden At First
+This is your current frontend logic:
+
+OrdersPage.tsx
+
+const progressIndex = getProgressIndex(order.status);
+const canCancel = ["Processing", "Shipped"].includes(order.status);
+const showTracker = ["Shipped", "Delivered"].includes(order.status);
+And tracker is rendered only if:
+
+{showTracker ? (
+  <div className="mt-1 grid gap-2">
+    ...
+  </div>
+) : null}
+So current behavior is:
+
+Processing -> tracker hidden
+Shipped -> tracker shown
+Delivered -> tracker shown
+That is why after checkout you do not see tracker even though order is in processing.
+
+5. How Progress Bar Fills
+Still in:
+
+OrdersPage.tsx
+
+function getProgressIndex(status: string) {
+  switch (status) {
+    case "Shipped":
+      return 2;
+    case "Delivered":
+      return 3;
+    default:
+      return 0;
+  }
+}
+And steps are:
+
+{["Ordered", "Processing", "Shipped", "Delivered"].map((step, index) => {
+  const isComplete = index <= progressIndex;
+
+  return (
+    <div className="grid gap-2" key={`${order.id}-${step}`}>
+      <div className={`h-1.5 rounded-full ${isComplete ? "bg-orange-500" : "bg-slate-200"}`} />
+      <span className={`text-[11px] font-medium ${isComplete ? "text-slate-900" : "text-slate-400"}`}>
+        {step}
+      </span>
+    </div>
+  );
+})}
+So:
+
+if status is Shipped, progress index is 2
+that fills:
+Ordered
+Processing
+Shipped
+Delivered stays pending
+6. Admin Changes Status Manually
+Admin page loads all orders:
+
+AdminOrdersPage.tsx
+
+const loadOrders = async () => {
+  const response = await api.getOrders();
+  setOrders(response);
+};
+Admin selects new status here:
+
+<select
+  onChange={(event) =>
+    setPendingStatusChange({
+      order,
+      status: event.target.value
+    })
+  }
+  value={pendingStatusChange?.order.id === order.id ? pendingStatusChange.status : order.status}
+>
+  {getAdminOrderStatusOptions().map((status) => (
+    <option key={status} value={status}>
+      {formatOrderStatusLabel(status)}
+    </option>
+  ))}
+</select>
+Status options come from:
+
+orders.ts
+
+export const orderStatusOptions = [
+  "Processing",
+  "Shipped",
+  "Delivered",
+  "Cancelled"
+] as const;
+When admin confirms, this runs:
+
+await api.updateOrderStatus(pendingStatusChange.order.id, pendingStatusChange.status);
+That calls:
+
+client.ts
+
+updateOrderStatus: (orderId: string, status: string) =>
+  request<Order>(`/orders/${orderId}/status`, {
+    method: "PUT",
+    body: JSON.stringify({ status })
+  }),
+So yes: admin changes status manually.
+
+7. Backend Saves Admin Status To Database
+This is the real update:
+
+OrdersController.cs
+
+[HttpPut("{orderId:guid}/status")]
+public async Task<ActionResult<OrderResponse>> UpdateStatus(Guid orderId, UpdateOrderStatusRequest request)
+{
+    var order = await dbContext.Orders
+        .Include(item => item.User)
+        .Include(item => item.Items)
+        .SingleOrDefaultAsync(item => item.Id == orderId)
+        ?? throw new KeyNotFoundException("Order not found.");
+
+    if (!TryParseOrderStatus(request.Status, out var parsedStatus))
+    {
+        throw new InvalidOperationException("Unknown order status.");
+    }
+
+    var currentStatus = ToPublicStatus(order.Status);
+    var nextStatus = ToPublicStatus(parsedStatus);
+
+    if (!IsTransitionAllowed(currentStatus, nextStatus))
+    {
+        throw new InvalidOperationException(
+            $"Cannot move an order from {currentStatus} to {nextStatus}.");
+    }
+
+    if (nextStatus == "Cancelled")
+    {
+        await RestoreInventoryAsync(order);
+    }
+
+    order.Status = parsedStatus;
+    order.UpdatedAtUtc = DateTime.UtcNow;
+    await dbContext.SaveChangesAsync();
+
+    return Ok(ToResponse(order));
+}
+The key line is:
+
+await dbContext.SaveChangesAsync();
+So admin update is:
+
+saved in the database
+not just shown in UI
+8. Allowed Status Flow
+Backend restricts movement like this:
+
+OrdersController.cs
+
+private static readonly IReadOnlyDictionary<string, string[]> AllowedStatusTransitions =
+    new Dictionary<string, string[]>
+    {
+        ["Processing"] = ["Shipped", "Cancelled"],
+        ["Shipped"] = ["Delivered", "Cancelled"],
+        ["Delivered"] = [],
+        ["Cancelled"] = []
+    };
+So current workflow is:
+
+Processing -> Shipped
+Shipped -> Delivered
+Processing -> Cancelled
+Shipped -> Cancelled
+Not allowed:
+
+Processing -> Delivered
+9. How Customer Sees Admin Update
+Customer page does not generate status on its own.
+It gets orders again from backend using api.getOrders().
+
+So the reflection happens like this:
+
+admin changes status
+backend updates DB
+customer page fetches orders again
+backend reads latest DB status
+customer UI shows updated status
+So this is:
+
+database-driven
+not UI-only
+Important: it is not real-time push.
+There is no websocket or live sync.
+Customer sees change when orders page fetches again.
+
+10. Full End-To-End Workflow
+This is the exact current process in your project:
+
+Customer clicks Proceed to Checkout
+Frontend sends POST /api/orders/checkout
+Backend creates order
+Order gets default internal status OrderTaken
+Backend maps OrderTaken to public status Processing
+Customer is redirected to /orders
+Customer sees status Processing
+Tracker is hidden because your UI only shows tracker for Shipped and Delivered
+Admin opens admin orders page
+Admin manually selects Shipped
+Frontend sends PUT /api/orders/{id}/status
+Backend validates transition and saves status in DB
+Customer page fetches orders again
+Customer now sees Shipped
+Tracker appears and fills till shipped
+Admin later changes status to Delivered
+Backend saves it in DB
+Customer fetches orders again
+Customer sees Delivered
+Tracker shows full completion
+Short version you can save
+Checkout -> Order created -> DB default status OrderTaken -> API shows Processing -> Admin manually updates -> DB status changes -> Customer page fetches updated order -> UI reflects latest DB status
+
+If you want, I can turn this into a clean diagram format for your notes.

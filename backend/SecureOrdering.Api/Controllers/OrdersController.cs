@@ -16,13 +16,70 @@ namespace SecureOrdering.Api.Controllers;
 [Route("api/orders")]
 public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
 {
-    private static readonly IReadOnlyDictionary<string, string[]> AllowedStatusTransitions =
-        new Dictionary<string, string[]>
+    private static readonly IReadOnlyList<OrderStatus> OnlineFlow =
+    [
+        OrderStatus.PaymentPending,
+        OrderStatus.OrderConfirmed,
+        OrderStatus.Packing,
+        OrderStatus.Dispatched,
+        OrderStatus.Delivered,
+        OrderStatus.Finished
+    ];
+
+    private static readonly IReadOnlyList<OrderStatus> CashOnDeliveryFlow =
+    [
+        OrderStatus.OrderConfirmed,
+        OrderStatus.Packing,
+        OrderStatus.Dispatched,
+        OrderStatus.Delivered,
+        OrderStatus.Finished
+    ];
+
+    private static readonly IReadOnlyDictionary<OrderStatus, string> CustomerStatusMap =
+        new Dictionary<OrderStatus, string>
         {
-            ["Processing"] = ["Shipped", "Cancelled"],
-            ["Shipped"] = ["Delivered", "Cancelled"],
-            ["Delivered"] = [],
-            ["Cancelled"] = []
+            [OrderStatus.PaymentPending] = "Awaiting Payment",
+            [OrderStatus.OrderConfirmed] = "Order Placed",
+            [OrderStatus.Packing] = "Preparing for Shipping",
+            [OrderStatus.Dispatched] = "Shipped",
+            [OrderStatus.Delivered] = "Delivered",
+            [OrderStatus.Finished] = "Finished",
+            [OrderStatus.Cancelled] = "Cancelled"
+        };
+
+    private static readonly IReadOnlyDictionary<OrderStatus, string> StatusToneMap =
+        new Dictionary<OrderStatus, string>
+        {
+            [OrderStatus.PaymentPending] = "warning",
+            [OrderStatus.OrderConfirmed] = "info",
+            [OrderStatus.Packing] = "info",
+            [OrderStatus.Dispatched] = "info",
+            [OrderStatus.Delivered] = "success",
+            [OrderStatus.Finished] = "success",
+            [OrderStatus.Cancelled] = "danger"
+        };
+
+    private static readonly IReadOnlyDictionary<OrderStatus, OrderStatus[]> OnlineTransitions =
+        new Dictionary<OrderStatus, OrderStatus[]>
+        {
+            [OrderStatus.PaymentPending] = [OrderStatus.OrderConfirmed, OrderStatus.Cancelled],
+            [OrderStatus.OrderConfirmed] = [OrderStatus.Packing, OrderStatus.Cancelled],
+            [OrderStatus.Packing] = [OrderStatus.Dispatched, OrderStatus.Cancelled],
+            [OrderStatus.Dispatched] = [OrderStatus.Delivered, OrderStatus.Cancelled],
+            [OrderStatus.Delivered] = [OrderStatus.Finished],
+            [OrderStatus.Finished] = [],
+            [OrderStatus.Cancelled] = []
+        };
+
+    private static readonly IReadOnlyDictionary<OrderStatus, OrderStatus[]> CashOnDeliveryTransitions =
+        new Dictionary<OrderStatus, OrderStatus[]>
+        {
+            [OrderStatus.OrderConfirmed] = [OrderStatus.Packing, OrderStatus.Cancelled],
+            [OrderStatus.Packing] = [OrderStatus.Dispatched, OrderStatus.Cancelled],
+            [OrderStatus.Dispatched] = [OrderStatus.Delivered, OrderStatus.Cancelled],
+            [OrderStatus.Delivered] = [OrderStatus.Finished],
+            [OrderStatus.Finished] = [],
+            [OrderStatus.Cancelled] = []
         };
 
     [Authorize(Policy = AppPermissions.CheckoutCreate)]
@@ -86,6 +143,7 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
             OrderNumber = $"ORD-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}",
             ShippingAddress = shippingAddress,
             PaymentMethod = request.PaymentMethod.Trim(),
+            Status = GetInitialStatus(request.PaymentMethod),
             EstimatedDeliveryUtc = DateTime.UtcNow.AddDays(1),
             OriginalAmount = cartItems.Sum(item => item.Quantity * item.UnitPrice),
             Items = cartItems.Select(item => new OrderItem
@@ -157,21 +215,21 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
             throw new InvalidOperationException("Unknown order status.");
         }
 
-        var currentStatus = ToPublicStatus(order.Status);
-        var nextStatus = ToPublicStatus(parsedStatus);
+        var currentStatus = NormalizeInternalStatus(order.Status);
+        var nextStatus = NormalizeInternalStatus(parsedStatus);
 
         if (nextStatus == currentStatus)
         {
             return Ok(ToResponse(order));
         }
 
-        if (!IsTransitionAllowed(currentStatus, nextStatus))
+        if (!IsTransitionAllowed(order.PaymentMethod, currentStatus, nextStatus))
         {
             throw new InvalidOperationException(
-                $"Cannot move an order from {currentStatus} to {nextStatus}.");
+                $"Cannot move an order from {ToInternalStatusLabel(currentStatus)} to {ToInternalStatusLabel(nextStatus)}.");
         }
 
-        if (nextStatus == "Cancelled")
+        if (nextStatus == OrderStatus.Cancelled)
         {
             await RestoreInventoryAsync(order);
         }
@@ -205,15 +263,15 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
             }
         }
 
-        var currentStatus = ToPublicStatus(order.Status);
-        if (currentStatus == "Cancelled")
+        var currentStatus = NormalizeInternalStatus(order.Status);
+        if (currentStatus == OrderStatus.Cancelled)
         {
             return Ok(ToResponse(order));
         }
 
-        if (!IsTransitionAllowed(currentStatus, "Cancelled"))
+        if (!IsTransitionAllowed(order.PaymentMethod, currentStatus, OrderStatus.Cancelled))
         {
-            throw new InvalidOperationException($"Cannot cancel an order that is currently {currentStatus}.");
+            throw new InvalidOperationException($"Cannot cancel an order that is currently {ToInternalStatusLabel(currentStatus)}.");
         }
 
         await RestoreInventoryAsync(order);
@@ -254,7 +312,17 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
             CustomerName = order.User?.FullName ?? string.Empty,
             CustomerEmail = order.User?.Email ?? string.Empty,
             OrderNumber = order.OrderNumber,
-            Status = ToPublicStatus(order.Status),
+            Status = GetCustomerStatus(order.Status),
+            InternalStatus = ToInternalStatusLabel(order.Status),
+            CustomerStatus = GetCustomerStatus(order.Status),
+            InternalStatusTone = GetStatusTone(order.Status),
+            CustomerStatusTone = GetStatusTone(order.Status),
+            CustomerCurrentStepIndex = GetCustomerCurrentStepIndex(order),
+            ShowCustomerTracker = NormalizeInternalStatus(order.Status) != OrderStatus.Cancelled,
+            CustomerFlow = GetCustomerFlow(order.PaymentMethod),
+            AllowedNextInternalStatuses = GetAllowedTransitions(order)
+                .Select(ToInternalStatusLabel)
+                .ToList(),
             OriginalAmount = order.OriginalAmount,
             TotalAmount = order.TotalAmount,
             ShippingAddress = order.ShippingAddress,
@@ -273,9 +341,10 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
         };
     }
 
-    private static bool IsTransitionAllowed(string currentStatus, string nextStatus)
+    private static bool IsTransitionAllowed(string paymentMethod, OrderStatus currentStatus, OrderStatus nextStatus)
     {
-        return AllowedStatusTransitions.TryGetValue(currentStatus, out var allowedStatuses) &&
+        return GetTransitionMap(paymentMethod)
+            .TryGetValue(currentStatus, out var allowedStatuses) &&
                allowedStatuses.Contains(nextStatus);
     }
 
@@ -285,17 +354,28 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
 
         switch (normalized.ToLowerInvariant())
         {
-            case "processing":
-            case "ordertaken":
-                parsedStatus = OrderStatus.Processing;
+            case "paymentpending":
+                parsedStatus = OrderStatus.PaymentPending;
                 return true;
+            case "orderconfirmed":
+            case "ordertaken":
+                parsedStatus = OrderStatus.OrderConfirmed;
+                return true;
+            case "packing":
+            case "processing":
+                parsedStatus = OrderStatus.Packing;
+                return true;
+            case "dispatched":
             case "shipped":
             case "packed":
             case "outfordelivery":
-                parsedStatus = OrderStatus.Shipped;
+                parsedStatus = OrderStatus.Dispatched;
                 return true;
             case "delivered":
                 parsedStatus = OrderStatus.Delivered;
+                return true;
+            case "finished":
+                parsedStatus = OrderStatus.Finished;
                 return true;
             case "cancelled":
             case "refunded":
@@ -307,20 +387,94 @@ public class OrdersController(ApplicationDbContext dbContext) : ControllerBase
         }
     }
 
-    private static string ToPublicStatus(OrderStatus status)
+    private static OrderStatus NormalizeInternalStatus(OrderStatus status)
     {
-        return status switch
+        return (int)status switch
         {
-            OrderStatus.OrderTaken => "Processing",
-            OrderStatus.Processing => "Processing",
-            OrderStatus.Packed => "Shipped",
-            OrderStatus.Shipped => "Shipped",
-            OrderStatus.OutForDelivery => "Shipped",
-            OrderStatus.Delivered => "Delivered",
-            OrderStatus.Cancelled => "Cancelled",
-            OrderStatus.Refunded => "Cancelled",
-            _ => "Processing"
+            1 => OrderStatus.OrderConfirmed,
+            2 => OrderStatus.Packing,
+            3 => OrderStatus.Dispatched,
+            4 => OrderStatus.Dispatched,
+            5 => OrderStatus.Delivered,
+            6 => OrderStatus.Cancelled,
+            7 => OrderStatus.Dispatched,
+            8 => OrderStatus.Cancelled,
+            9 => OrderStatus.PaymentPending,
+            10 => OrderStatus.Finished,
+            _ => OrderStatus.OrderConfirmed
         };
+    }
+
+    private static OrderStatus GetInitialStatus(string paymentMethod)
+    {
+        return IsCashOnDelivery(paymentMethod) ? OrderStatus.OrderConfirmed : OrderStatus.PaymentPending;
+    }
+
+    private static bool IsCashOnDelivery(string paymentMethod)
+    {
+        return paymentMethod.Trim().Equals("Cash on Delivery", StringComparison.OrdinalIgnoreCase) ||
+               paymentMethod.Trim().Equals("COD", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyDictionary<OrderStatus, OrderStatus[]> GetTransitionMap(string paymentMethod)
+    {
+        return IsCashOnDelivery(paymentMethod) ? CashOnDeliveryTransitions : OnlineTransitions;
+    }
+
+    private static IReadOnlyList<OrderStatus> GetInternalFlowStatuses(string paymentMethod)
+    {
+        return IsCashOnDelivery(paymentMethod) ? CashOnDeliveryFlow : OnlineFlow;
+    }
+
+    private static IReadOnlyCollection<string> GetCustomerFlow(string paymentMethod)
+    {
+        return GetInternalFlowStatuses(paymentMethod)
+            .Select(GetCustomerStatus)
+            .ToList();
+    }
+
+    private static string GetCustomerStatus(OrderStatus status)
+    {
+        var normalizedStatus = NormalizeInternalStatus(status);
+        return CustomerStatusMap.TryGetValue(normalizedStatus, out var label)
+            ? label
+            : "Order Placed";
+    }
+
+    private static string ToInternalStatusLabel(OrderStatus status)
+    {
+        return NormalizeInternalStatus(status).ToString();
+    }
+
+    private static string GetStatusTone(OrderStatus status)
+    {
+        var normalizedStatus = NormalizeInternalStatus(status);
+        return StatusToneMap.TryGetValue(normalizedStatus, out var tone)
+            ? tone
+            : "neutral";
+    }
+
+    private static int GetCustomerCurrentStepIndex(Order order)
+    {
+        var normalizedStatus = NormalizeInternalStatus(order.Status);
+        if (normalizedStatus == OrderStatus.Cancelled)
+        {
+            return -1;
+        }
+
+        return GetInternalFlowStatuses(order.PaymentMethod)
+            .Select(NormalizeInternalStatus)
+            .ToList()
+            .FindIndex(status => status == normalizedStatus);
+    }
+
+    private static IReadOnlyCollection<OrderStatus> GetAllowedTransitions(Order order)
+    {
+        var normalizedStatus = NormalizeInternalStatus(order.Status);
+        return GetTransitionMap(order.PaymentMethod)
+            .TryGetValue(normalizedStatus, out var allowedStatuses)
+            ? allowedStatuses
+            : [];
     }
 
     private async Task RestoreInventoryAsync(Order order)
