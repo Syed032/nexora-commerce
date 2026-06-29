@@ -1,3 +1,17 @@
+Short Title
+
+OrderStatus_EndToEnd_Workflow
+
+Detailed Title
+
+SecureOrdering Order Lifecycle: Checkout, Status Mapping, Admin Updates, Progress Tracking, and Database Persistence
+
+
+
+
+
+
+
 Here is the complete current workflow for order status in your project, from Proceed to Checkout to Delivered.
 
 1. Checkout Creates The Order

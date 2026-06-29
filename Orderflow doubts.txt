@@ -1,0 +1,112 @@
+ok my manager asked me one question yesterday while presenting
+now the order status are fixed order status are hardcoded , what if i want to add any order status or may be order status will be different for certain payment methods
+
+may be order status will be different for certain payment methods -- this i got it we have created 2 workflows
+
+what if i want to add any order status -- this i didnt get , what is she trying to tell
+
+
+
+
+Your manager was testing whether your system is:
+
+flexible
+or
+rigid
+
+Right now your current system is rigid because statuses are hardcoded everywhere.
+
+Example currently:
+
+if (status === "Shipped")
+
+and:
+
+["Processing"] = ["Shipped"]
+
+and:
+
+["Ordered", "Processing", "Shipped", "Delivered"]
+
+So if tomorrow business says:
+
+Add:
+- Packed
+- Quality Check
+- Returned
+- Refund Initiated
+
+you would need to:
+
+modify backend logic
+modify transition logic
+modify frontend tracker
+modify switch cases
+modify progress calculation
+modify dropdowns
+modify labels
+
+everywhere.
+
+That is what she means by:
+
+“What if I want to add any order status?”
+
+She is asking:
+
+Can your system grow easily?
+What She Actually Wants
+
+She wants a system where:
+
+adding new status
+does NOT require rewriting logic everywhere
+
+Example:
+
+Today:
+
+OrderConfirmed
+Packing
+Dispatched
+Delivered
+Finished
+
+Tomorrow business adds:
+
+OrderConfirmed
+Packing
+QualityCheck
+Dispatched
+Delivered
+Finished
+
+Your system should mostly work automatically.
+
+THIS is Why I Told You To Use Dynamic Flow Arrays
+
+Instead of:
+
+switch(status)
+
+use:
+
+customerFlow = [...]
+
+Then tracker becomes dynamic.
+
+So if new status is added:
+
+[
+  "Order Placed",
+  "Preparing",
+  "Quality Check",
+  "Shipped",
+  "Delivered"
+]
+
+tracker automatically works.
+
+
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------

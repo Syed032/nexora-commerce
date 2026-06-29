@@ -1,5 +1,5 @@
-import { Package, Search, ShoppingCart, Truck } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Package, ShoppingCart, Truck } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { Order } from "../api/types";
@@ -20,11 +20,9 @@ export default function OrdersPage() {
   const activeView = searchParams.get("view") ?? "details";
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState("All");
   const [isLoading, setIsLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [search, setSearch] = useState("");
 
   useEffect(() => {
     setIsLoading(true);
@@ -35,24 +33,6 @@ export default function OrdersPage() {
       .catch((err) => setError(err instanceof Error ? err.message : "Unable to load orders."))
       .finally(() => setIsLoading(false));
   }, []);
-
-  const orderFilters = useMemo(
-    () => ["All", ...Array.from(new Set(orders.map((order) => order.customerStatus)))],
-    [orders]
-  );
-
-  const filteredOrders = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-
-    return orders.filter((order) => {
-      const matchesFilter = filter === "All" || order.customerStatus === filter;
-      const searchHaystack = `${order.orderNumber} ${order.items.map((item) => item.productName).join(" ")}`
-        .toLowerCase();
-      const matchesSearch = !normalizedSearch || searchHaystack.includes(normalizedSearch);
-
-      return matchesFilter && matchesSearch;
-    });
-  }, [filter, orders, search]);
 
   const handleLogout = async () => {
     await logout();
@@ -136,9 +116,8 @@ export default function OrdersPage() {
 
         <main className="grid min-w-0 gap-3">
           <Header
+            hideSearch
             onMenuClick={() => setIsSidebarOpen(true)}
-            onSearchChange={setSearch}
-            search={search}
             userName={user?.fullName ?? "Customer"}
           />
 
@@ -147,35 +126,6 @@ export default function OrdersPage() {
               <div>
                 <h1 className="text-xl font-semibold tracking-[-0.04em] text-slate-900">My Orders</h1>
                 <p className="mt-1 text-sm text-slate-500">Track purchases and order history</p>
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {orderFilters.map((option) => (
-                  <button
-                    className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                      filter === option
-                        ? "bg-orange-500 text-white shadow-[0_10px_20px_rgba(249,115,22,0.18)]"
-                        : "border border-slate-200 bg-white text-slate-600 hover:border-orange-200 hover:bg-orange-50 hover:text-orange-700"
-                    }`}
-                    key={option}
-                    onClick={() => setFilter(option)}
-                    type="button"
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative w-full lg:w-[300px]">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  className="h-10 w-full rounded-2xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-orange-300 focus:bg-white"
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search by product or order id"
-                  value={search}
-                />
               </div>
             </div>
           </section>
@@ -195,7 +145,7 @@ export default function OrdersPage() {
                 />
               ))}
             </section>
-          ) : filteredOrders.length === 0 ? (
+          ) : orders.length === 0 ? (
             <section className="grid min-h-[420px] place-items-center rounded-[24px] border border-slate-200 bg-white px-6 py-12 text-center shadow-[0_14px_30px_rgba(15,23,42,0.05)]">
               <div className="grid max-w-[320px] justify-items-center gap-4">
                 <div className="grid h-14 w-14 place-items-center rounded-full bg-orange-50 text-orange-600">
@@ -215,7 +165,7 @@ export default function OrdersPage() {
             </section>
           ) : (
             <section className="grid gap-3">
-              {filteredOrders.map((order) => {
+              {orders.map((order) => {
                 const firstItem = order.items[0];
                 const canCancel = order.allowedNextInternalStatuses.includes("Cancelled");
                 const isExpanded = activeOrderId === order.id;

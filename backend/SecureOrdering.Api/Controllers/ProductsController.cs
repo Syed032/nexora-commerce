@@ -5,6 +5,7 @@ using SecureOrdering.Api.Common;
 using SecureOrdering.Api.Data;
 using SecureOrdering.Api.Dtos.Products;
 using SecureOrdering.Api.Entities;
+using SecureOrdering.Api.Enums;
 using SecureOrdering.Api.Extensions;
 using SecureOrdering.Api.Security;
 
@@ -100,12 +101,11 @@ public class ProductsController(
         var product = await dbContext.Products.SingleOrDefaultAsync(item => item.Id == id && item.IsActive)
                       ?? throw new KeyNotFoundException("Product not found.");
 
-        var hasPurchasedProduct = await dbContext.Orders
-            .AnyAsync(order => order.UserId == userId && order.Items.Any(item => item.ProductId == id));
+        var hasReviewablePurchase = await HasReviewablePurchaseAsync(userId, id);
 
-        if (!hasPurchasedProduct)
+        if (!hasReviewablePurchase)
         {
-            throw new InvalidOperationException("You can review a product only after purchasing it.");
+            throw new InvalidOperationException("You can review a product only after it is delivered or finished.");
         }
 
         var existingReview = await dbContext.ProductReviews
@@ -327,9 +327,7 @@ public class ProductsController(
             .AsNoTracking()
             .AnyAsync(item => item.UserId == currentUserId.Value && item.ProductId == product.Id);
 
-        var canReview = currentUserId.HasValue && await dbContext.Orders
-            .AsNoTracking()
-            .AnyAsync(order => order.UserId == currentUserId.Value && order.Items.Any(item => item.ProductId == product.Id));
+        var canReview = currentUserId.HasValue && await HasReviewablePurchaseAsync(currentUserId.Value, product.Id);
 
         var reviewStat = reviews.Count > 0
             ? new ReviewStat(reviews.Count, reviews.Average(review => (decimal)review.Rating))
@@ -362,6 +360,41 @@ public class ProductsController(
             IsWishlisted = isWishlisted,
             CanReview = canReview,
             Reviews = reviews ?? []
+        };
+    }
+
+    private async Task<bool> HasReviewablePurchaseAsync(Guid userId, Guid productId)
+    {
+        var purchasedOrderStatuses = await dbContext.Orders
+            .AsNoTracking()
+            .Where(order => order.UserId == userId && order.Items.Any(item => item.ProductId == productId))
+            .Select(order => order.Status)
+            .ToListAsync();
+
+        return purchasedOrderStatuses.Any(IsReviewableOrderStatus);
+    }
+
+    private static bool IsReviewableOrderStatus(OrderStatus status)
+    {
+        var normalizedStatus = NormalizeInternalStatus(status);
+        return normalizedStatus is OrderStatus.Delivered or OrderStatus.Finished;
+    }
+
+    private static OrderStatus NormalizeInternalStatus(OrderStatus status)
+    {
+        return (int)status switch
+        {
+            1 => OrderStatus.OrderConfirmed,
+            2 => OrderStatus.Packing,
+            3 => OrderStatus.Dispatched,
+            4 => OrderStatus.Dispatched,
+            5 => OrderStatus.Delivered,
+            6 => OrderStatus.Cancelled,
+            7 => OrderStatus.Dispatched,
+            8 => OrderStatus.Cancelled,
+            9 => OrderStatus.PaymentPending,
+            10 => OrderStatus.Finished,
+            _ => OrderStatus.OrderConfirmed
         };
     }
 

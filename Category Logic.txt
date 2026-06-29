@@ -1,3 +1,26 @@
+Short Title
+
+Frontend_CategoryFilter_And_SearchLogic
+
+Detailed Title
+
+React Customer Dashboard Category Filtering, Search Logic, and useMemo Optimization
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const headerCategories = ["All", "Men", "Women", "Shoes", "Electronics", "Kitchen", "Beauty", "Watches", "Bags", "Sports"];
 
 export default function CustomerDashboard() {

@@ -1,3 +1,17 @@
+Short Title
+
+CustomerDashboard_LoadMoreLogic
+
+Detailed Title
+
+React Customer Dashboard Initial 12 Products, Load More Pagination, and useMemo Flow
+
+
+
+
+
+
+
 const INITIAL_VISIBLE_PRODUCTS = 12;
 const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
 
